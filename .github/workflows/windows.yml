@@ -30,9 +30,9 @@ jobs:
           - arch: arm64
             runner: windows-11-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           architecture: ${{ matrix.arch }}
@@ -55,7 +55,7 @@ jobs:
           python -c "import sys; sys.path.insert(0, '.'); from adbpilot import osutil; print(osutil.os_name(), osutil.app_arch())"
           python -c "import sys; sys.path.insert(0, '.'); from PySide6.QtWidgets import QApplication; app = QApplication([]); from adbpilot.ui.main_window import MainWindow; w = MainWindow(); print('UI OK')"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: app-${{ matrix.arch }}
           path: |
@@ -68,9 +68,9 @@ jobs:
     needs: app
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: artifacts
 
@@ -95,7 +95,7 @@ jobs:
           }
           Get-ChildItem dist -Filter *.exe
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: windows-release
           path: |
@@ -104,7 +104,7 @@ jobs:
 
       - name: Ajout à la release GitHub
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/*-setup.exe
