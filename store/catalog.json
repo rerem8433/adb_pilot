@@ -37,7 +37,7 @@
       "category": "tools",
       "package": "fr.paradoxxx.tester4k",
       "desc": "Une appli Android TV qui répond, en langage simple, à la question : « Qu'est-ce que mon boîtier sait vraiment lire, et ma connexion suit-elle ? »\nEn 3 minutes environ, elle teste la Full HD, la 4K, le HDR10, le Dolby Vision, la 8K et l'AV1, puis affiche un verdict compréhensible par tous.",
-      "desc_en": "A 4K Tester for cheap android devices",
+      "desc_en": "A 1080p/4K/8K tester app to really see what cheap Android devices can decode.",
       "source": {
         "url": "https://github.com/rerem8433/ParadoxXx-4K-Tester/releases/download/v1.8/ParadoxXx-4K-Tester_v1.8.apk"
       }
