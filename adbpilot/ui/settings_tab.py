@@ -133,10 +133,11 @@ class SettingsTab(QWidget):
         f.addRow(_("Langue :"), lg)
         th = QComboBox()
         th.addItem(_("Sombre"), "dark")
-        th.addItem(_("Bleu (clair)"), "blue")
+        th.addItem(_("Clair"), "blue")
         th.setCurrentIndex(max(0, th.findData(config.get("theme", "dark"))))
         th.currentIndexChanged.connect(lambda _x: (self._set("theme", th.currentData()),
                                                   self.main.apply_theme()))
+        self._theme_combo = th
         f.addRow(_("Thème :"), th)
         sd = QLineEdit(config.get("screens_dir", ""))
         sd.textChanged.connect(lambda t: self._set("screens_dir", t))
@@ -177,6 +178,14 @@ class SettingsTab(QWidget):
                                  _("La langue sera appliquée au redémarrage d'ADB Pilot. Redémarrer maintenant ?"))
         if r == QMessageBox.Yes:
             self.main.restart()
+
+    def sync_theme(self):
+        """Le bouton soleil / lune de la barre du haut a changé le thème : mettre la liste à jour."""
+        th = getattr(self, "_theme_combo", None)
+        if th is not None:
+            th.blockSignals(True)
+            th.setCurrentIndex(max(0, th.findData(config.get("theme", "dark"))))
+            th.blockSignals(False)
 
     def _set(self, k, v):
         config[k] = v

@@ -303,7 +303,7 @@ class StoreTab(QWidget):
 
     # -- icônes -------------------------------------------------------------
     def _tab_changed(self, i):
-        if self.main.tabs.widget(i) is self:
+        if self.main.current_tab() is self:
             self.start_meta()
 
     def _abi(self):

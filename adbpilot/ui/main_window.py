@@ -6,8 +6,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QGridLayout, QMenu, QPushButton, QHBoxLayout, QLabel,
-                               QLineEdit, QMainWindow, QMessageBox, QStatusBar, QTabWidget,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFrame, QMenu, QPushButton, QHBoxLayout, QLabel,
+                               QLineEdit, QMainWindow, QMessageBox, QProgressBar, QStackedWidget, QStatusBar,
                                QToolButton, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, AUTHOR, HOMEPAGE, VERSION, adbcore
@@ -34,12 +34,16 @@ class Toast(QLabel):
         super().__init__(parent)
         self.setWordWrap(True)
         self.setAlignment(Qt.AlignCenter)
-        self.setStyleSheet("background: rgba(20,20,22,0.93); color: #fff; padding: 12px 18px;"
-                           "border: 1px solid #4a74d6; border-radius: 6px; font-size: 10pt;")
+        self.restyle()
         self.hide()
         self.t = QTimer(self)
         self.t.setSingleShot(True)
         self.t.timeout.connect(self.hide)
+
+    def restyle(self):
+        c = style.colors()
+        self.setStyleSheet("background: %s; color: %s; padding: 12px 18px; border: 1px solid %s;"
+                           "border-radius: 12px; font-size: 10pt;" % (c["panel"], c["text"], c["border2"]))
 
     def show_msg(self, text, ms=5000):
         self.setText(text)
@@ -57,8 +61,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("%s %s" % (APP_NAME, VERSION))
         self.setWindowIcon(style.logo_icon())
-        self.resize(1180, 760)
-        self.setMinimumSize(720, 520)
+        self.resize(1280, 800)
+        self.setMinimumSize(900, 560)
         self.setAcceptDrops(True)
         self.ctl = Controller()
         from ..config import SUBDIRS
@@ -102,164 +106,321 @@ class MainWindow(QMainWindow):
         b = QToolButton()
         b.setObjectName("hdr")
         b.setToolTip(tip)
-        b.setIconSize(QSize(22, 22))
+        b.setIconSize(QSize(19, 19))
         b.setProperty("svg", name)
         b.clicked.connect(fn)
         self._hdr_buttons.append(b)
         return b
 
+    NAV = [("nav_apps", "Applications"), ("nav_store", "Store"), ("nav_tools", None), ("nav_proc", None),
+           ("nav_console", "Console"), ("nav_settings", None), ("nav_about", None)]
+
     def _build(self):
         self._hdr_buttons = []
+        self._svg_buttons = []  # (bouton, icône, couleur : "muted" | "text" | couleur fixe)
         central = QWidget()
         central.setObjectName("central")
         self.setCentralWidget(central)
-        root = QVBoxLayout(central)
+        root = QHBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        header = QFrame()
-        header.setObjectName("header")
-        hl = QVBoxLayout(header)
-        hl.setContentsMargins(8, 4, 10, 6)
-        hl.setSpacing(2)
-        r1 = QHBoxLayout()
+        # ---- barre latérale ----
+        side = QFrame()
+        side.setObjectName("sidebar")
+        side.setFixedWidth(236)
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(12, 16, 12, 12)
+        sl.setSpacing(3)
+        brand = QHBoxLayout()
+        brand.setContentsMargins(6, 0, 4, 14)
+        brand.setSpacing(8)
         logo = QLabel()
-        logo.setPixmap(style.logo_icon().pixmap(QSize(34, 34)))
-        r1.addWidget(logo)
-        r1.addSpacing(4)
+        logo.setPixmap(style.logo_icon().pixmap(QSize(32, 32)))
+        brand.addWidget(logo)
         la = QLabel("ADB")
         la.setObjectName("logoA")
         lb = QLabel("Pilot")
         lb.setObjectName("logoB")
-        r1.addWidget(la)
-        r1.addWidget(lb)
-        r1.addSpacing(14)
-        r1.addWidget(self._hdr_btn("folder", _("Ouvrir le dossier ADB_Pilot (%s)") % user_dir(),
+        nm = QHBoxLayout()
+        nm.setSpacing(0)
+        nm.addWidget(la)
+        nm.addWidget(lb)
+        brand.addLayout(nm)
+        brand.addStretch(1)
+        ver = QLabel(VERSION)
+        ver.setObjectName("verBadge")
+        brand.addWidget(ver)
+        sl.addLayout(brand)
+
+        self.tabs = QStackedWidget()
+        self._pages = []
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+        self.nav_buttons = []
+        self.nav_count = None
+        for i, (ic, label) in enumerate(self.NAV):
+            b = QPushButton()
+            b.setObjectName("nav")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setIconSize(QSize(18, 18))
+            b.setProperty("navIndex", i)
+            self._svg_buttons.append((b, ic, "nav"))
+            self.nav_group.addButton(b, i)
+            if i == 0:
+                bl = QHBoxLayout(b)
+                bl.setContentsMargins(0, 0, 12, 0)
+                bl.addStretch(1)
+                self.nav_count = QLabel("")
+                self.nav_count.setObjectName("navCount")
+                self.nav_count.setAttribute(Qt.WA_TransparentForMouseEvents)
+                bl.addWidget(self.nav_count)
+            sl.addWidget(b)
+            self.nav_buttons.append(b)
+        self.nav_group.idClicked.connect(self.tabs.setCurrentIndex)
+        sl.addStretch(1)
+
+        # carte de l'appareil connecté
+        card = QFrame()
+        card.setObjectName("devCard")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(14, 12, 14, 12)
+        cl.setSpacing(6)
+        st = QHBoxLayout()
+        st.setSpacing(7)
+        self.dev_dot = QLabel()
+        self.dev_dot.setFixedSize(8, 8)
+        st.addWidget(self.dev_dot)
+        self.dev_state = QLabel()
+        self.dev_state.setObjectName("devState")
+        st.addWidget(self.dev_state, 1)
+        cl.addLayout(st)
+        self.dev_label = QLabel(_("Aucun appareil connecté"))
+        self.dev_label.setObjectName("deviceNameOff")
+        self.dev_label.setWordWrap(True)
+        cl.addWidget(self.dev_label)
+        self.dev_model = QLabel()
+        self.dev_model.setObjectName("devModel")
+        self.dev_model.setWordWrap(True)
+        cl.addWidget(self.dev_model)
+        self.dev_addr = QLabel()
+        self.dev_addr.setObjectName("devAddr")
+        self.dev_addr.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        cl.addWidget(self.dev_addr)
+        self.ram_box = QWidget()
+        rl = QVBoxLayout(self.ram_box)
+        rl.setContentsMargins(0, 4, 0, 0)
+        rl.setSpacing(4)
+        rh = QHBoxLayout()
+        r1 = QLabel("RAM")
+        r1.setObjectName("ramLbl")
+        rh.addWidget(r1)
+        rh.addStretch(1)
+        self.lbl_ram = QLabel(_("– / – Mo"))
+        self.lbl_ram.setObjectName("ramVal")
+        rh.addWidget(self.lbl_ram)
+        rl.addLayout(rh)
+        self.bar_ram = QProgressBar()
+        self.bar_ram.setTextVisible(False)
+        self.bar_ram.setFixedHeight(6)
+        rl.addWidget(self.bar_ram)
+        cl.addWidget(self.ram_box)
+        btns = QHBoxLayout()
+        btns.setSpacing(6)
+        btns.setContentsMargins(0, 4, 0, 0)
+        self.b_info = QPushButton(_("Infos"))
+        self.b_info.setObjectName("cardMini")
+        self.b_info.setEnabled(False)
+        self.b_info.clicked.connect(self._show_specs)
+        self._specs_text = ""
+        btns.addWidget(self.b_info, 1)
+        self.b_screen = QPushButton(_("Écran"))
+        self.b_screen.setObjectName("cardMini")
+        self.b_screen.setToolTip(_("Contrôler l'écran de l'appareil (scrcpy)"))
+        self.b_screen.clicked.connect(lambda: self.tools_tab.launch_scrcpy())
+        btns.addWidget(self.b_screen, 1)
+        self.b_tcpip = QPushButton(_("Wi-Fi"))
+        self.b_tcpip.setObjectName("cardMini")
+        self.b_tcpip.setToolTip(_("Active le débogage ADB en Wi-Fi sur l'appareil branché en USB "
+                                "(adb tcpip) puis s'y connecte"))
+        self.b_tcpip.clicked.connect(lambda: self.tools_tab.to_wifi())
+        btns.addWidget(self.b_tcpip, 1)
+        self.b_off = QPushButton()
+        self.b_off.setObjectName("cardMini")
+        self.b_off.setFixedWidth(30)
+        self.b_off.setToolTip(_("Déconnecter l'appareil réseau"))
+        self._svg_buttons.append((self.b_off, "power", "#f87171"))
+        self.b_off.clicked.connect(lambda: self.ctl.current and self.ctl.disconnect_ip(self.ctl.current.serial))
+        btns.addWidget(self.b_off)
+        cl.addLayout(btns)
+        sl.addWidget(card)
+        root.addWidget(side)
+
+        # ---- contenu ----
+        content = QWidget()
+        col = QVBoxLayout(content)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(0)
+        top = QFrame()
+        top.setObjectName("topbar")
+        top.setFixedHeight(64)
+        tl = QHBoxLayout(top)
+        tl.setContentsMargins(16, 0, 18, 0)
+        tl.setSpacing(8)
+        self.header = top
+        tl.addWidget(self._hdr_btn("refresh", _("Rafraîchir"), self._refresh_all))
+        tl.addWidget(self._hdr_btn("folder", _("Ouvrir le dossier ADB_Pilot (%s)") % user_dir(),
                                    lambda: self._open_dir(str(user_dir()))))
-        r1.addStretch(1)
-        conn = QGridLayout()
-        conn.setHorizontalSpacing(4)
-        conn.setVerticalSpacing(2)
+        tl.addSpacing(4)
+        self.search = QLineEdit()
+        self.search.setObjectName("search")
+        self.search.setPlaceholderText(_("Rechercher une appli ou un paquet…"))
+        self.search.setClearButtonEnabled(True)
+        self.search.setMinimumWidth(300)
+        self.search.setMaximumWidth(420)
+        self.search_action = self.search.addAction(style.icon("search", "#8b93a3"), QLineEdit.LeadingPosition)
+        self.search.textChanged.connect(lambda t: (self.apps.set_search(t), self.store_tab.set_search(t)))
+        tl.addWidget(self.search, 1)
+        tl.addStretch(1)
+        grp = QFrame()
+        grp.setObjectName("connGroup")
+        grp.setFixedHeight(38)
+        gl = QHBoxLayout(grp)
+        gl.setContentsMargins(0, 0, 0, 0)
+        gl.setSpacing(0)
         self.ip = QLineEdit()
-        self.ip.setMinimumWidth(170)
+        self.ip.setFixedWidth(150)
         self.ip.setPlaceholderText(_("IP de l'appareil"))
         self.ip.setText(config.get("last_ip", ""))
         self.ip.returnPressed.connect(self._connect_clicked)
-        self.ip.setStyleSheet("QLineEdit { background: rgba(0,0,0,0.25); color: #e0e0e0; "
-                              "border: 1px solid #555; font-family: monospace; padding: 4px; }")
-        conn.addWidget(self.ip, 0, 0)
-        self.b_hist = QToolButton()
-        self.b_hist.setObjectName("hdr")
-        self.b_hist.setToolTip(_("Historique des connexions"))
-        self.b_hist.setIconSize(QSize(22, 22))
-        self.b_hist.setProperty("svg", "history")
-        self.b_hist.setPopupMode(QToolButton.InstantPopup)
-        self.b_hist.setStyleSheet("QToolButton::menu-indicator { image: none; }")
-        self.hist_menu = QMenu(self)
-        self.hist_menu.aboutToShow.connect(self._fill_history)
-        self.b_hist.setMenu(self.hist_menu)
-        self._hdr_buttons.append(self.b_hist)
-        self.b_scan = QPushButton(_("Détecter"))
-        self.b_scan.setObjectName("scanBtn")
-        self.b_scan.setIcon(style.icon("search", "#ffffff"))
-        self.b_scan.setFixedHeight(30)
-        self.b_scan.setToolTip(_("Rechercher les appareils Android sur le réseau local"))
-        self.b_scan.clicked.connect(self._open_scan)
-        conn.addWidget(self.b_scan, 0, 1)
-        conn.addWidget(self.b_hist, 0, 3)
-        self.b_go = QPushButton(_("GO !"))
-        self.b_go.setObjectName("goBtn")
-        self.b_go.setToolTip(_("Se connecter en Wi-Fi à l'IP saisie"))
-        self.b_go.setFixedSize(58, 30)
-        self.b_go.clicked.connect(self._connect_clicked)
-        conn.addWidget(self.b_go, 0, 2)
+        self.ip.textChanged.connect(lambda _t: self._update_go())
+        gl.addWidget(self.ip)
         self.port = QComboBox()
         self.port.setEditable(True)
         self.port.addItems(["Auto", "5555", "5556", "5037"])
-        self.port.setFixedWidth(80)
+        self.port.setFixedWidth(86)
         self.port.setToolTip(_("Port ADB (Auto = 5555)"))
         pv = str(config.get("port", "auto"))
         self.port.setCurrentText("Auto" if pv.lower() == "auto" else pv)
         self.port.currentTextChanged.connect(self._port_changed)
-        lp = QLabel(_("Port :"))
-        lp.setStyleSheet("font-size: 8pt;")
-        prow = QHBoxLayout()
-        prow.setSpacing(4)
-        prow.addStretch(1)  # bord droit du champ Port aligné sur celui du champ IP
-        prow.addWidget(lp)
-        prow.addWidget(self.port)
-        conn.addLayout(prow, 1, 0)
-        self.b_tcpip = QPushButton(_("Passer en Wi-Fi"))
-        self.b_tcpip.setObjectName("tcpipBtn")
-        self.b_tcpip.setToolTip(_("Active le débogage ADB en Wi-Fi sur l'appareil branché en USB "
-                                "(adb tcpip) puis s'y connecte"))
-        self.b_tcpip.clicked.connect(lambda: self.tools_tab.to_wifi())
-        r1.addLayout(conn)
-        hl.addLayout(r1)
+        gl.addWidget(self.port)
+        sep = QFrame()
+        sep.setObjectName("connSep")
+        sep.setFixedWidth(1)
+        gl.addWidget(sep)
+        self.b_hist = QToolButton()
+        self.b_hist.setObjectName("hdr")
+        self.b_hist.setToolTip(_("Historique des connexions"))
+        self.b_hist.setIconSize(QSize(18, 18))
+        self.b_hist.setProperty("svg", "history")
+        self.b_hist.setPopupMode(QToolButton.InstantPopup)
+        self.hist_menu = QMenu(self)
+        self.hist_menu.aboutToShow.connect(self._fill_history)
+        self.b_hist.setMenu(self.hist_menu)
+        self._hdr_buttons.append(self.b_hist)
+        gl.addWidget(self.b_hist)
+        tl.addWidget(grp)
+        self.b_theme = QToolButton()
+        self.b_theme.setObjectName("hdr")
+        self.b_theme.setIconSize(QSize(19, 19))
+        self.b_theme.setCursor(Qt.PointingHandCursor)
+        self.b_theme.clicked.connect(self._toggle_theme)
+        tl.addWidget(self.b_theme)
+        self.b_scan = QPushButton(_("Détecter"))
+        self.b_scan.setObjectName("scanBtn")
+        self._svg_buttons.append((self.b_scan, "detect", "text"))
+        self.b_scan.setToolTip(_("Rechercher les appareils Android sur le réseau local"))
+        self.b_scan.clicked.connect(self._open_scan)
+        tl.addWidget(self.b_scan)
+        self.b_go = QPushButton(_("Connecter"))
+        self.b_go.setObjectName("goBtn")
+        self.b_go.setToolTip(_("Se connecter en Wi-Fi à l'IP saisie"))
+        self.b_go.setMinimumWidth(130)
+        self.b_go.clicked.connect(self._connect_clicked)
+        tl.addWidget(self.b_go)
+        col.addWidget(top)
 
-        r2 = QHBoxLayout()
-        # 3 zones : appareil (gauche) | recherche (centre) | vide (droite), gauche et droite de même largeur
-        left = QWidget()
-        r2l = QHBoxLayout(left)
-        r2l.setContentsMargins(0, 0, 0, 0)
-        r2.addWidget(left, 1)
-        r2, r2_outer = r2l, r2
-        r2.addWidget(self._hdr_btn("refresh", _("Rafraîchir"), self._refresh_all))
-        self.dev_label = QLabel(_("Aucun appareil connecté"))
-        self.dev_label.setObjectName("deviceNameOff")
-        r2.addWidget(self.dev_label)
-        r2.addSpacing(10)
-        self.b_info = QPushButton(_("Infos appareil"))
-        self.b_info.setObjectName("tcpipBtn")
-        self.b_info.setEnabled(False)
-        self.b_info.clicked.connect(self._show_specs)
-        self._specs_text = ""
-        r2.addWidget(self.b_info)
-        r2.addSpacing(6)
-        r2.addWidget(self.b_tcpip)
-        r2.addStretch(1)
-        r2 = r2_outer
-        self.search = QLineEdit()
-        self.search.setPlaceholderText(_("Rechercher…"))
-        self.search.setClearButtonEnabled(True)
-        self.search.setFixedWidth(260)
-        self.search.setStyleSheet("background: rgba(0,0,0,0.25); color: #eee; border: none; padding: 5px;")
-        self.search_action = self.search.addAction(style.icon("search", "#cccccc"), QLineEdit.LeadingPosition)
-        self.search.textChanged.connect(lambda t: (self.apps.set_search(t), self.store_tab.set_search(t)))
-        r2.addWidget(self.search)
-        r2.addWidget(QWidget(), 1)
-        hl.addLayout(r2)
-        root.addWidget(header)
-
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(False)
         self.apps = AppsTab(self.ctl, self)
         self.tools_tab = ToolsTab(self.ctl, self)
         self.store_tab = StoreTab(self.ctl, self)
         self.procs = ProcessTab(self.ctl, self)
         self.console = ConsoleTab(self.ctl, self)
         self.settings = SettingsTab(self.ctl, self)
-        self.tabs.addTab(self.apps, "Applications")
-        self.tabs.addTab(self.store_tab, "Store")
-        self.tabs.addTab(self.tools_tab, _("Outils"))
-        self.tabs.addTab(self.procs, _("Processus"))
-        self.tabs.addTab(self.console, "Console")
-        self.tabs.addTab(self.settings, _("Paramètres"))
-        self.tabs.addTab(self._about(), _("À propos"))
-        self.tabs.currentChanged.connect(
-            lambda i: self.search.setVisible(self.tabs.widget(i) in (self.apps, self.store_tab)))
-        tw = QWidget()
-        tl = QVBoxLayout(tw)
-        tl.setContentsMargins(4, 4, 4, 0)
-        tl.addWidget(self.tabs)
-        root.addWidget(tw, 1)
+        pages = [self.apps, self.store_tab, self.tools_tab, self.procs, self.console, self.settings, self._about()]
+        names = ["Applications", "Store", _("Outils"), _("Processus"), "Console", _("Paramètres"), _("À propos")]
+        self._pages = pages
+        for i, (w, n) in enumerate(zip(pages, names)):
+            self.tabs.addWidget(self._page(w) if w is not self.apps else w)
+            self.nav_buttons[i].setText("  " + n)
+        self.nav_buttons[0].setChecked(True)
+        self.tabs.currentChanged.connect(self._tab_shown)
+        col.addWidget(self.tabs, 1)
+        root.addWidget(content, 1)
 
         sb = QStatusBar()
+        sb.setSizeGripEnabled(False)
+        self.status_dot = QLabel()
+        self.status_dot.setFixedSize(7, 7)
+        self.status_dot.setStyleSheet("background:#22c55e; border-radius:3px;")
+        sb.addWidget(self.status_dot)
         self.status_lbl = QLabel(_("Prêt"))
         sb.addWidget(self.status_lbl, 1)
         self.setStatusBar(sb)
         self.toast_w = Toast(self)
-        self.overlay = ProgressOverlay(central, header)
+        self.overlay = ProgressOverlay(central, top)
+        self.ctl.ram_ready.connect(self._on_ram)
+        self.ctl.info_ready.connect(self._on_info)
+        self._dev_info = {}
+        self._dev_info_serial = None
+        self._on_device(None)
+
+    def _page(self, w):
+        """Marges uniformes autour d'un onglet (l'onglet Applications gère les siennes)."""
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(18, 16, 18, 12)
+        lay.addWidget(w)
+        return box
+
+    def _tab_shown(self, i):
+        w = self._pages[i] if 0 <= i < len(self._pages) else None
+        self.search.setVisible(w in (self.apps, self.store_tab))
+        b = self.nav_group.button(i)
+        if b is not None and not b.isChecked():
+            b.setChecked(True)
+
+    def set_current_tab(self, w):
+        if w in self._pages:
+            self.tabs.setCurrentIndex(self._pages.index(w))
+
+    def current_tab(self):
+        i = self.tabs.currentIndex()
+        return self._pages[i] if 0 <= i < len(self._pages) else None
+
+    def set_app_count(self, n):
+        if self.nav_count is not None:
+            self.nav_count.setText(str(n) if n else "")
+
+    def _on_ram(self, used, total):
+        self.lbl_ram.setText(_("%d / %d Mo") % (used, total))
+        self.bar_ram.setMaximum(max(total, 1))
+        self.bar_ram.setValue(used)
+
+    def _on_info(self, info):
+        self._dev_info = dict(info or {})
+        self._dev_info_serial = self.ctl.current.serial if self.ctl.current else None
+        self._on_device(self.ctl.current)
+
+    def _update_go(self):
+        cur = self.ctl.current
+        text = self.ip.text().strip()
+        disc = bool(cur and cur.is_network and (not text or cur.serial.split(":")[0] == text.split(":")[0]))
+        self.b_go.setText(_("Déconnecter") if disc else _("Connecter"))
+        if self.b_go.property("disconnect") != disc:
+            self.b_go.setProperty("disconnect", disc)
+            self.b_go.style().unpolish(self.b_go)
+            self.b_go.style().polish(self.b_go)
 
     # -- fenêtre de progression (lecture des noms / icônes) -------------------
     META_OVERLAY_MIN = 5  # en dessous, simple barre discrète
@@ -343,11 +504,41 @@ class MainWindow(QMainWindow):
     def apply_theme(self):
         name = config.get("theme", "dark")
         app = QApplication.instance()
+        style.load_fonts()
         app.setPalette(style.palette(name))
         app.setStyleSheet(style.qss(name))
+        c = style.colors()
         for b in self._hdr_buttons:
-            b.setIcon(style.icon(b.property("svg"), style.colors()["header_text"]))
-        self.search_action.setIcon(style.icon("search", "#cccccc"))
+            b.setIcon(style.icon(b.property("svg"), c["muted"]))
+        for b, ic, col in self._svg_buttons:
+            if col == "nav":
+                b.setIcon(self._nav_icon(ic))
+            else:
+                b.setIcon(style.icon(ic, c.get(col, col)))
+        self.search_action.setIcon(style.icon("search", c["muted"]))
+        dark = style.is_dark()
+        self.b_theme.setIcon(style.icon("sun" if dark else "moon", "#fbbf24" if dark else c["muted"]))
+        self.b_theme.setToolTip(_("Passer au thème clair") if dark else _("Passer au thème sombre"))
+        if hasattr(self, "settings") and hasattr(self.settings, "sync_theme"):
+            self.settings.sync_theme()
+        self.toast_w.restyle()
+        for t in (getattr(self, "apps", None), getattr(self, "_scan", None)):
+            if t is not None and hasattr(t, "restyle"):
+                t.restyle()
+        self._on_device(self.ctl.current)
+
+    def _toggle_theme(self):
+        config["theme"] = "blue" if style.is_dark() else "dark"
+        config.save()
+        self.apply_theme()
+
+    def _nav_icon(self, name):
+        from PySide6.QtGui import QIcon, QPixmap
+        c = style.colors()
+        ic = QIcon()
+        ic.addPixmap(QPixmap.fromImage(style.svg_image(name, 36, c["muted"])), QIcon.Normal, QIcon.Off)
+        ic.addPixmap(QPixmap.fromImage(style.svg_image(name, 36, c["text"])), QIcon.Normal, QIcon.On)
+        return ic
 
     # -- statut / messages -------------------------------------------------
     def set_status(self, text):
@@ -364,26 +555,54 @@ class MainWindow(QMainWindow):
 
     # -- appareils ---------------------------------------------------------
     def _on_device(self, dev):
+        c = style.colors()
+        info = self._dev_info if (dev and self._dev_info_serial == dev.serial) else {}
         if dev is None:
             self.dev_label.setText(_("Aucun appareil connecté"))
             self.dev_label.setObjectName("deviceNameOff")
+            self.dev_state.setText(_("HORS LIGNE"))
+            self.dev_model.setText(_("Branche un appareil en USB ou saisis son IP en haut."))
+            self.dev_addr.setText("")
+            dot = c["muted"]
             self.set_status(_("En attente d'un appareil (USB ou Wi-Fi)…"))
         elif dev.state == "device":
-            self.dev_label.setText(dev.label)
+            name = info.get("device_name") or dev.label
+            model = dev.label if name != dev.label else ""
+            rel = info.get("release")
+            self.dev_label.setText(name)
             self.dev_label.setObjectName("deviceName")
+            self.dev_state.setText(" · ".join([_("CONNECTÉ"), _("WI-FI") if dev.is_network else "USB"]))
+            self.dev_model.setText(" · ".join(x for x in (model, ("Android %s" % rel) if rel else "") if x))
+            self.dev_addr.setText(dev.serial)
+            dot = c["ok"]
         else:
-            self.dev_label.setText("%s — %s" % (dev.serial, dev.state))
+            self.dev_label.setText(dev.serial)
             self.dev_label.setObjectName("deviceNameOff")
+            self.dev_state.setText(dev.state.upper())
+            self.dev_model.setText(_("Accepte la demande de débogage sur l'écran de l'appareil.")
+                                   if "unauthorized" in dev.state else "")
+            self.dev_addr.setText("")
+            dot = "#f59e0b"
+        self.dev_model.setVisible(bool(self.dev_model.text()))
+        self.dev_addr.setVisible(bool(self.dev_addr.text()))
+        self.dev_dot.setStyleSheet("background:%s; border-radius:4px;" % dot)
         self.dev_label.style().unpolish(self.dev_label)
         self.dev_label.style().polish(self.dev_label)
+        ready = bool(dev and dev.state == "device")
         net = bool(dev and dev.is_network)
+        self.ram_box.setVisible(ready)
+        self.b_screen.setEnabled(ready)
+        self.b_tcpip.setVisible(ready and not net)
+        self.b_off.setVisible(net)
         self.b_go.setToolTip(_("Déconnecter %s (re-cliquer)") % dev.serial if net
                              else _("Se connecter en Wi-Fi à l'IP saisie"))
-        self.b_tcpip.setVisible(not net)
-        if dev is None or dev.state != "device":
+        self._update_go()
+        if not ready:
             self._specs_text = ""
-            self.b_info.setText(_("Infos appareil"))
+            self.b_info.setText(_("Infos"))
             self.b_info.setEnabled(False)
+            self.lbl_ram.setText(_("– / – Mo"))
+            self.bar_ram.setValue(0)
 
     def _port_changed(self, t):
         t = t.strip()
@@ -401,7 +620,7 @@ class MainWindow(QMainWindow):
         for h in hist:
             name = names.get(h.split(":")[0])
             label = "%s  —  %s" % (name, h) if name else h
-            m.addAction(style.icon("wifi", style.ACCENT_LINE), label,
+            m.addAction(style.icon("wifi", style.colors()["accent"]), label,
                         lambda h=h: (self.ip.setText(h), self.ctl.connect_ip(h)))
         m.addSeparator()
         m.addAction(_("Déconnecter tous les appareils réseau"), lambda: self.ctl.disconnect_ip())
@@ -454,7 +673,7 @@ class MainWindow(QMainWindow):
             tip.append(_("⚠ RAM truquée par la ROM : elle annonce %s Go, l'appareil n'en a que %s Go.")
                        % (sp["ram_fake"], sp.get("ram_gb", "?")))
         self._specs_text = summary + "\n\n" + "\n".join(tip)
-        self.b_info.setText(_("Infos appareil") + ("  ⚠" if warn else ""))
+        self.b_info.setText(_("Infos") + ("  ⚠" if warn else ""))
         self.b_info.setToolTip(summary)
         self.b_info.setEnabled(True)
 
@@ -483,7 +702,7 @@ class MainWindow(QMainWindow):
 
     # -- installation ------------------------------------------------------
     def install_dialog(self):
-        self.tabs.setCurrentWidget(self.apps)
+        self.set_current_tab(self.apps)
         self.apps.show_installer()
 
     def install_files(self, files):
@@ -536,7 +755,7 @@ class MainWindow(QMainWindow):
         files = [u.toLocalFile() for u in e.mimeData().urls() if u.toLocalFile().lower().endswith(APK_EXT)]
         if not files:
             return
-        if self.tabs.currentWidget() is self.apps and self.apps.installer_visible():
+        if self.current_tab() is self.apps and self.apps.installer_visible():
             self.apps.installer.add_files(files)
         else:
             self.install_files(files)

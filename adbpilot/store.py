@@ -136,6 +136,18 @@ def resolve(app: dict, abi: str = "") -> dict:
     """Renvoie {"url", "name", "version"?} ou {"page"} pour un lien manuel. Lève une exception sinon."""
     src = app.get("source") or {}
     fam = _abi_family(abi)
+    if "fdroid" in src:
+        # F-Droid : dernière version publiée, une construction par architecture (suffixe du versionCode)
+        pkg = src["fdroid"]
+        d = json.loads(_get("https://f-droid.org/api/v1/packages/" + pkg, 20))
+        want = (src.get("abi_suffix") or {}).get(fam)
+        ps = [p for p in d.get("packages", []) if want is None or p["versionCode"] % 10 == want]
+        if not ps:
+            raise LookupError("aucune version F-Droid pour cette architecture (%s)" % fam)
+        best = max(ps, key=lambda p: p["versionCode"])
+        return {"url": "https://f-droid.org/repo/%s_%d.apk" % (pkg, best["versionCode"]),
+                "name": "%s_%s_%s.apk" % (pkg, best.get("versionName", best["versionCode"]), ABI_NAMES[fam]),
+                "version": best.get("versionName")}
     if "url" in src:
         name = Path(urllib.parse.urlparse(src["url"]).path).name or app["id"] + ".apk"
         return {"url": src["url"], "name": name}
@@ -165,6 +177,8 @@ def host_of(app: dict) -> str:
     src = app.get("source") or {}
     if "github" in src:
         return "GitHub · " + src["github"]
+    if "fdroid" in src:
+        return "F-Droid"
     u = src.get("url") or src.get("index") or src.get("page") or ""
     pu = urllib.parse.urlparse(u)
     m = re.match(r"^/([^/]+)/([^/]+)/", pu.path)

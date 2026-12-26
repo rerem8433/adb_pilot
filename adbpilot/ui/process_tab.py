@@ -154,7 +154,7 @@ class ProcessTab(QWidget):
 
     # -- cycle -------------------------------------------------------------
     def _tab_changed(self, i):
-        visible = self.main.tabs.widget(i) is self
+        visible = self.main.current_tab() is self
         if visible:
             self.refresh()
             if self.cb_auto.isChecked():
@@ -163,7 +163,7 @@ class ProcessTab(QWidget):
             self.timer.stop()
 
     def _auto_toggled(self, on):
-        if on and self.main.tabs.currentWidget() is self:
+        if on and self.main.current_tab() is self:
             self.timer.start(3000)
         else:
             self.timer.stop()
@@ -172,7 +172,7 @@ class ProcessTab(QWidget):
         self.procs = []
         self.table.setRowCount(0)
         self.lbl.setText("")
-        if dev is not None and dev.state == "device" and self.main.tabs.currentWidget() is self:
+        if dev is not None and dev.state == "device" and self.main.current_tab() is self:
             self.refresh()
 
     def refresh(self):

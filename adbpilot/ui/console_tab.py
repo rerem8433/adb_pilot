@@ -17,10 +17,11 @@ from .. import osutil
 from ..config import config, user_dir
 from ..i18n import _, lang
 
-LEVEL_COLORS = {"dark": {"cmd": "#a9a9ad", "out": "#e8e8e8", "ok": "#4cd964", "err": "#ff5c5c",
-                         "info": "#7fb8ff", "logcat": "#c8c8c8", "shell": "#e8e8e8"},
-                "blue": {"cmd": "#666", "out": "#111", "ok": "#11a84a", "err": "#d01010",
-                         "info": "#1e3a7b", "logcat": "#333", "shell": "#111"}}
+# Mêmes couleurs dans les deux thèmes (lisibles sur fond clair comme sombre) : le texte déjà affiché
+# reste lisible quand on bascule de thème.
+_CONSOLE = {"cmd": "#2563eb", "out": "#0f8f6e", "ok": "#0f8f6e", "err": "#dc2626",
+            "info": "#2563eb", "logcat": "#0f8f6e", "shell": "#0f8f6e"}
+LEVEL_COLORS = {"dark": _CONSOLE, "blue": _CONSOLE}
 
 
 def split_host_commands(text):
@@ -225,7 +226,8 @@ class ConsoleTab(QWidget):
         body = body.replace("  ", "&nbsp; ")
         sb = self.out.verticalScrollBar()
         at_end = sb.value() >= sb.maximum() - 4
-        self.out.append(_("<span style='color:%s; white-space: pre-wrap;'>%s</span>") % (color, body))
+        weight = "600" if level in ("ok", "err") else "400"
+        self.out.append(_("<span style='color:%s; font-weight:%s; white-space: pre-wrap;'>%s</span>") % (color, weight, body))
         if at_end:
             self.out.moveCursor(QTextCursor.End)
             sb.setValue(sb.maximum())
@@ -411,7 +413,7 @@ class ConsoleTab(QWidget):
                                 dev.serial not in " ".join(self.shell_proc.arguments())):
             self.b_shell.setChecked(False)
         if dev is not None and dev.state == "device" and config.get("auto_shell"):
-            self.main.tabs.setCurrentWidget(self)
+            self.main.set_current_tab(self)
             if not self.b_shell.isChecked():
                 self.b_shell.setChecked(True)
 

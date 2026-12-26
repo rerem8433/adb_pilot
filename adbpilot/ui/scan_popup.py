@@ -16,12 +16,12 @@ from ..i18n import _
 from . import style
 
 STATE = {  # libellé, couleur, connectable
-    "open": (lambda: _("ADB ouvert"), "#2fd06b", True),
-    "trusted": (lambda: _("ADB · cet ordinateur est déjà autorisé"), "#2fd06b", True),
-    "auth": (lambda: _("ADB actif · autorisation à accepter sur l'écran"), "#7fa4ff", True),
-    "tls": (lambda: _("Débogage sans fil (Android 11+)"), "#ffb84d", True),
-    "port": (lambda: _("Port ouvert · pas de réponse ADB"), "#77777b", False),
-    "": (lambda: _("ADB fermé"), "#77777b", False),
+    "open": (lambda: _("ADB ouvert"), "#22c55e", True),
+    "trusted": (lambda: _("ADB · cet ordinateur est déjà autorisé"), "#22c55e", True),
+    "auth": (lambda: _("ADB actif · autorisation à accepter sur l'écran"), "#7aa7ff", True),
+    "tls": (lambda: _("Débogage sans fil (Android 11+)"), "#f59e0b", True),
+    "port": (lambda: _("Port ouvert · pas de réponse ADB"), "#8b93a3", False),
+    "": (lambda: _("ADB fermé"), "#8b93a3", False),
 }
 
 
@@ -44,8 +44,7 @@ class ScanPopup(QFrame):
         self.setGraphicsEffect(sh)
         QApplication.instance().installEventFilter(self)
         self.setObjectName("scanPop")
-        self.setStyleSheet("QFrame#scanPop { background: #2f2f33; border: 1.5px solid %s; border-radius: 12px; }"
-                           "QFrame#scanPop QLabel { background: transparent; }" % style.ACCENT_LINE)
+        self.restyle()
         self.setFixedWidth(780)
         self._running = False
         self._stop = False
@@ -57,6 +56,11 @@ class ScanPopup(QFrame):
         lay.setContentsMargins(16, 14, 16, 12)
         lay.setSpacing(8)
         top = QHBoxLayout()
+        self.ico = QLabel()
+        self.ico.setFixedSize(36, 36)
+        self.ico.setAlignment(Qt.AlignCenter)
+        top.addWidget(self.ico)
+        top.addSpacing(6)
         t = QLabel(_("Appareils Android sur le réseau"))
         t.setStyleSheet("font-size: 12pt; font-weight: 700;")
         top.addWidget(t)
@@ -66,16 +70,18 @@ class ScanPopup(QFrame):
         top.addWidget(self.b_again)
         lay.addLayout(top)
         self.sub = QLabel()
-        self.sub.setStyleSheet("color: #a9a9ad; font-size: 9pt;")
+        self.sub.setObjectName("muted")
+        self.sub.setStyleSheet("font-size: 9pt;")
         lay.addWidget(self.sub)
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(6)
+        self.bar.setFixedHeight(4)
         lay.addWidget(self.bar)
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels([_("Appareil"), "IP", "Port", _("État"), ""])
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(46)
+        self.table.verticalHeader().setDefaultSectionSize(56)
+        self.table.setFocusPolicy(Qt.NoFocus)
         self.table.setShowGrid(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -83,21 +89,32 @@ class ScanPopup(QFrame):
         self.table.cellDoubleClicked.connect(lambda r, _c: self._connect_row(r))
         h = self.table.horizontalHeader()
         h.setSectionResizeMode(0, QHeaderView.Stretch)
-        for c, wd in ((1, 120), (2, 62), (3, 240), (4, 112)):
+        for c, wd in ((1, 130), (2, 62), (3, 250), (4, 118)):
             h.setSectionResizeMode(c, QHeaderView.Fixed)
             h.resizeSection(c, wd)
         lay.addWidget(self.table)
         self.empty = QLabel()
         self.empty.setWordWrap(True)
-        self.empty.setStyleSheet("color: #a9a9ad; padding: 12px;")
+        self.empty.setObjectName("muted")
+        self.empty.setStyleSheet("padding: 12px;")
         self.empty.hide()
         lay.addWidget(self.empty)
+        self.restyle()
         hint = QLabel(_("Nom lu via ADB, mDNS (Cast / Android TV / débogage sans fil), l'historique ou le "
                         "réseau · double-clic = connecter"))
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #8a8a8e; font-size: 8pt;")
+        hint.setObjectName("muted")
+        hint.setStyleSheet("font-size: 8pt;")
         lay.addWidget(hint)
         self.rows: list = []
+
+    def restyle(self):
+        c = style.colors()
+        self.setStyleSheet("QFrame#scanPop { background: %s; border: 1px solid %s; border-radius: 16px; }"
+                           "QFrame#scanPop QLabel { background: transparent; }" % (c["panel"], c["border2"]))
+        if hasattr(self, "ico"):
+            self.ico.setStyleSheet("background: %s; border-radius: 10px;" % c["nav_sel"])
+            self.ico.setPixmap(style.icon("detect", c["accent"], 40).pixmap(18, 18))
 
     # -- ouverture / scan -----------------------------------------------------
     def open_below(self, button):
@@ -193,17 +210,20 @@ class ScanPopup(QFrame):
             label, color, can = STATE.get(f.adb, STATE[""])
             name = f.name or f.ip
             extra = [d for d in f.details if d and d != name]
-            lab = QLabel("<b>%s</b><br><span style='color:#a9a9ad;font-size:8pt'>%s</span>"
-                         % (html.escape(name), html.escape(" · ".join(dict.fromkeys(extra))) or "&nbsp;"))
+            lab = QLabel("<b>%s</b><br><span style='color:%s;font-size:8pt'>%s</span>"
+                         % (html.escape(name), style.colors()["muted"],
+                            html.escape(" · ".join(dict.fromkeys(extra))) or "&nbsp;"))
             lab.setContentsMargins(6, 0, 0, 0)
             lab.setEnabled(can)
             self.table.setCellWidget(r, 0, lab)
             for c, v in ((1, f.ip), (2, str(f.port) if f.port else "—")):
                 it = QTableWidgetItem(v)
-                it.setForeground(QColor("#dcdcdc" if can else "#77777b"))
+                it.setForeground(QColor(style.colors()["text" if can else "muted"]))
+                if c == 1:
+                    it.setFont(style.mono_font(9))
                 self.table.setItem(r, c, it)
             if partial and f.adb == "auth":
-                st_txt, st_col = _("Port ADB ouvert…"), "#a9a9ad"
+                st_txt, st_col = _("Port ADB ouvert…"), style.colors()["muted"]
             else:
                 st_txt, st_col = label(), color
             st = QTableWidgetItem(("● " if can else "○ ") + st_txt)
@@ -223,7 +243,7 @@ class ScanPopup(QFrame):
                 bl.addWidget(b)
                 self.table.setCellWidget(r, 4, w)
         shown = min(len(self.rows), 7)
-        self.table.setFixedHeight(46 * shown + 30)
+        self.table.setFixedHeight(56 * shown + 36)
         self.table.setVisible(bool(self.rows))
         if not self.rows and not self._running:
             self.empty.setText(_("Aucun appareil trouvé. Vérifie que le débogage ADB réseau est activé sur "

@@ -1,5 +1,5 @@
 APP_NAME = "ADB Pilot"
 APP_ID = "adbpilot"
-VERSION = "1.5.4"
+VERSION = "1.6.0"
 AUTHOR = "ParadoxXx Squad"
 HOMEPAGE = "https://github.com/rerem8433/adb_pilot"

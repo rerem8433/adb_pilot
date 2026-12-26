@@ -5,23 +5,25 @@ import json
 import re
 from pathlib import Path
 
-from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QSize, QSortFilterProxyModel, Qt,
+from PySide6.QtCore import (QAbstractTableModel, QEvent, QModelIndex, QPoint, QRectF, QSize, QSortFilterProxyModel, Qt,
                             Signal)
-from PySide6.QtGui import QAction, QBrush, QColor, QFont, QGuiApplication, QIcon, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QFileDialog,
-                               QGridLayout, QHBoxLayout, QLabel, QMenu, QMessageBox,
-                               QProgressBar, QPushButton, QRadioButton, QSizePolicy, QStackedWidget, QTableView,
-                               QVBoxLayout, QWidget)
+from PySide6.QtGui import QAction, QBrush, QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QFileDialog, QFrame,
+                               QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox,
+                               QProgressBar, QPushButton, QStackedWidget, QStyle, QStyledItemDelegate, QTableView,
+                               QToolButton, QVBoxLayout, QWidget)
 
 from .. import adbcore, debloat
 from ..adbcore import Package
-from ..config import PRESETS_DIR
+from ..config import PRESETS_DIR, config
 from . import style
 from .dialogs import AppInfoDialog, DebloatWizard, PermissionsDialog
 from ..i18n import _
 
-COL_CHECK, COL_NAME, COL_PKG, COL_VERSION, COL_SIZE = range(5)
-HEADERS = ["", _("Nom de l'application"), _("Paquet"), "Version", _("Taille")]
+COL_CHECK, COL_NAME, COL_VERSION, COL_SIZE, COL_MORE = range(5)
+COL_PKG = COL_NAME  # le paquet s'affiche sous le nom
+HEADERS = ["", _("Application"), "Version", _("Taille"), ""]
+ROW_H = 54
 
 
 def fmt_size(n):
@@ -72,7 +74,9 @@ class AppModel(QAbstractTableModel):
 
     def headerData(self, s, o, role=Qt.DisplayRole):
         if o == Qt.Horizontal and role == Qt.DisplayRole:
-            return HEADERS[s]
+            return HEADERS[s].upper()
+        if o == Qt.Horizontal and role == Qt.TextAlignmentRole and s == COL_SIZE:
+            return int(Qt.AlignRight | Qt.AlignVCenter)
         return None
 
     def flags(self, idx):
@@ -91,8 +95,6 @@ class AppModel(QAbstractTableModel):
         if role == Qt.DisplayRole:
             if c == COL_NAME:
                 return p.display
-            if c == COL_PKG:
-                return p.name
             if c == COL_SIZE:
                 return fmt_size(p.size)
             if c == COL_VERSION:
@@ -117,21 +119,28 @@ class AppModel(QAbstractTableModel):
                 ic = QIcon(QPixmap.fromImage(p.icon)) if p.icon is not None else self.placeholder()
                 self._icon_cache[id(p)] = ic
             return ic
+        if role == Qt.BackgroundRole and p.name in self.checked:
+            col = QColor(style.colors()["accent"])
+            col.setAlpha(46)
+            return QBrush(col)
         if role == Qt.ForegroundRole:
             if p.deleted:
                 return QBrush(QColor("#ff5c5c"))
             if p.disabled:
                 return QBrush(QColor("#8a8a8e"))
-            if c in (COL_PKG, COL_SIZE, COL_VERSION):
-                return QBrush(QColor(style.colors()["muted"]))
+            if c in (COL_SIZE, COL_VERSION):
+                return QBrush(QColor(style.colors()["pill_text"]))
         if role == Qt.FontRole and c == COL_NAME:
             f = QFont()
-            f.setPointSizeF(11)
+            f.setPointSizeF(10.5)
+            f.setWeight(QFont.Medium)
             if p.disabled or p.deleted:
                 f.setItalic(True)
             return f
         if role == Qt.TextAlignmentRole and c == COL_SIZE:
             return int(Qt.AlignRight | Qt.AlignVCenter)
+        if role == Qt.ToolTipRole and c == COL_MORE:
+            return _("Actions")
         if role == Qt.ToolTipRole:
             lines = ["<b>%s</b><br>%s" % (html.escape(p.display), html.escape(p.name))]
             if p.version:
@@ -156,7 +165,7 @@ class AppModel(QAbstractTableModel):
                 self.checked.add(p.name)
             else:
                 self.checked.discard(p.name)
-            self.dataChanged.emit(idx, idx)
+            self.dataChanged.emit(self.index(idx.row(), 0), self.index(idx.row(), len(HEADERS) - 1))
             self.checked_changed.emit()
             return True
         return False
@@ -168,8 +177,107 @@ class AppModel(QAbstractTableModel):
         else:
             self.checked -= names
         if self.pkgs:
-            self.dataChanged.emit(self.index(0, 0), self.index(len(self.pkgs) - 1, 0))
+            self.dataChanged.emit(self.index(0, 0), self.index(len(self.pkgs) - 1, len(HEADERS) - 1))
         self.checked_changed.emit()
+
+
+def _rounded(p, rect, r, fill, pen=None):
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(rect), r, r)
+    p.fillPath(path, fill)
+    if pen is not None:
+        p.setPen(pen)
+        p.drawPath(path)
+
+
+class NameDelegate(QStyledItemDelegate):
+    """Icône arrondie + nom de l'appli + paquet (police mono) sur deux lignes."""
+
+    def paint(self, p, opt, idx):
+        self.initStyleOption(opt, idx)
+        st = opt.widget.style() if opt.widget else None
+        txt = opt.text
+        opt.text = ""
+        opt.icon = QIcon()
+        if st:
+            st.drawControl(QStyle.CE_ItemViewItem, opt, p, opt.widget)
+        pkg: Package = idx.data(Qt.UserRole)
+        c = style.colors()
+        r = opt.rect
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        ic = idx.data(Qt.DecorationRole)
+        s = 34
+        ir = r.adjusted(4, (r.height() - s) // 2, 0, 0)
+        ir.setSize(QSize(s, s))
+        if isinstance(ic, QIcon):
+            path = QPainterPath()
+            path.addRoundedRect(QRectF(ir), 9, 9)
+            p.setClipPath(path)
+            p.drawPixmap(ir, ic.pixmap(QSize(s * 2, s * 2)))
+            p.setClipping(False)
+        x = ir.right() + 12
+        w = r.right() - x - 6
+        f1 = idx.data(Qt.FontRole) or QFont()
+        f2 = style.mono_font(8.2)
+        fm1, fm2 = QFontMetrics(f1), QFontMetrics(f2)
+        total = fm1.height() + 3 + fm2.height()
+        y = r.top() + (r.height() - total) // 2
+        fg = idx.data(Qt.ForegroundRole)
+        p.setFont(f1)
+        p.setPen(fg.color() if isinstance(fg, QBrush) else QColor(c["text"]))
+        p.drawText(x, y + fm1.ascent(), fm1.elidedText(txt, Qt.ElideRight, w))
+        p.setFont(f2)
+        p.setPen(QColor("#ff8a8a" if pkg and pkg.deleted else c["muted"]))
+        p.drawText(x, y + fm1.height() + 3 + fm2.ascent(), fm2.elidedText(pkg.name if pkg else "", Qt.ElideMiddle, w))
+        p.restore()
+
+    def sizeHint(self, opt, idx):
+        return QSize(260, ROW_H)
+
+
+class PillDelegate(QStyledItemDelegate):
+    """Version dans une petite étiquette arrondie."""
+
+    def paint(self, p, opt, idx):
+        self.initStyleOption(opt, idx)
+        txt = opt.text
+        opt.text = ""
+        st = opt.widget.style() if opt.widget else None
+        if st:
+            st.drawControl(QStyle.CE_ItemViewItem, opt, p, opt.widget)
+        if not txt:
+            return
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        f = style.mono_font(8.2)
+        fm = QFontMetrics(f)
+        maxw = opt.rect.width() - 14
+        t = fm.elidedText(txt, Qt.ElideRight, maxw - 14)
+        w = fm.horizontalAdvance(t) + 14
+        h = fm.height() + 6
+        rr = QRectF(opt.rect.left() + 6, opt.rect.center().y() - h / 2 + 1, w, h)
+        _rounded(p, rr, 6, QColor("#2563eb"))
+        p.setFont(f)
+        p.setPen(QColor("#ffffff"))
+        p.drawText(rr, Qt.AlignCenter, t)
+        p.restore()
+
+
+class MoreDelegate(QStyledItemDelegate):
+    """Bouton ⋯ (menu d'actions de la ligne)."""
+
+    def paint(self, p, opt, idx):
+        self.initStyleOption(opt, idx)
+        st = opt.widget.style() if opt.widget else None
+        if st:
+            st.drawControl(QStyle.CE_ItemViewItem, opt, p, opt.widget)
+        hover = bool(opt.state & QStyle.State_MouseOver)
+        col = style.colors()["text" if hover else "muted"]
+        s = 18
+        r = opt.rect
+        p.drawPixmap(r.center().x() - s // 2, r.center().y() - s // 2, style.icon("dots", col, 36).pixmap(QSize(s, s)))
 
 
 class AppFilter(QSortFilterProxyModel):
@@ -224,23 +332,6 @@ WIPE_CAPABLE = (_("Désactiver"), _("Désinstaller"))
 
 
 class AppsTab(QWidget):
-    def resizeEvent(self, ev):  # noqa: N802
-        super().resizeEvent(ev)
-        box = getattr(self, "filter_box", None)
-        if box is None:
-            return
-        need = box.sizeHint().width() + self.cb_all.sizeHint().width() + 80 + 290 + 30
-        wrap = self.width() < need
-        if wrap != self._filters_wrapped:
-            self._filters_wrapped = wrap
-            (self._top if wrap else self._top2).removeWidget(box)
-            (self._top2 if wrap else self._top).addWidget(box)
-            if wrap:
-                self._top2.addStretch(1)
-            else:
-                while self._top2.count():
-                    self._top2.takeAt(0)
-
     def __init__(self, ctl, main):
         super().__init__()
         self.ctl = ctl
@@ -251,7 +342,6 @@ class AppsTab(QWidget):
         self._build()
         ctl.packages_ready.connect(self._on_packages)
         ctl.package_meta.connect(self.model.update_package)
-        ctl.ram_ready.connect(self._on_ram)
         ctl.device_changed.connect(self._on_device)
         self.model.checked_changed.connect(self._update_counts)
 
@@ -265,188 +355,307 @@ class AppsTab(QWidget):
         self.stack.addWidget(page)
         from .installer import InstallerPage
         self.installer = InstallerPage(self.ctl, self.main, self)
-        self.stack.addWidget(self.installer)
+        inst_box = QWidget()
+        il = QVBoxLayout(inst_box)
+        il.setContentsMargins(18, 16, 18, 12)
+        il.addWidget(self.installer)
+        self.stack.addWidget(inst_box)
+        self._inst_box = inst_box
         lay = QHBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
+        lay.setContentsMargins(20, 18, 20, 14)
+        lay.setSpacing(18)
 
         left = QVBoxLayout()
-        left.setSpacing(2)
+        left.setSpacing(12)
         top = QHBoxLayout()
-        top.setContentsMargins(6, 4, 6, 0)
-        self.cb_all = QCheckBox(_("Tout sélectionner"))
-        self.cb_all.clicked.connect(self._select_all)
-        top.addWidget(self.cb_all)
-        tot = QVBoxLayout()
-        tot.setSpacing(0)
-        t1 = QLabel(_("Total :"))
-        t1.setObjectName("muted")
-        t1.setStyleSheet("font-size: 7pt;")
-        self.lbl_total = QLabel("0")
-        tot.addWidget(t1)
-        tot.addWidget(self.lbl_total)
-        top.addSpacing(16)
-        top.addLayout(tot)
+        top.setSpacing(12)
+        tt = QVBoxLayout()
+        tt.setSpacing(2)
+        title = QLabel("Applications")
+        title.setObjectName("pageTitle")
+        tt.addWidget(title)
+        self.lbl_total = QLabel(_("Aucun appareil"))
+        self.lbl_total.setObjectName("pageSub")
+        tt.addWidget(self.lbl_total)
+        top.addLayout(tt)
         top.addStretch(1)
-        # Filtres : sur la 1re ligne si la place le permet, sinon sur une 2e ligne (fenêtre étroite / scindée)
-        self.filter_box = QWidget()
-        self.filter_box.setMinimumWidth(1)  # n'impose pas de largeur minimale à la fenêtre
-        fl = QHBoxLayout(self.filter_box)
-        fl.setContentsMargins(0, 0, 0, 0)
-        self._top, self._top2 = top, QHBoxLayout()
-        self._top2.setContentsMargins(6, 0, 6, 0)
+        self.cb_all = QCheckBox(_("Tout"))
+        self.cb_all.setToolTip(_("Cocher / décocher toutes les applications affichées"))
+        self.cb_all.clicked.connect(self._select_all)
+        top.addWidget(self.cb_all, 0, Qt.AlignVCenter)
+        seg = QFrame()
+        seg.setObjectName("segment")
+        sgl = QHBoxLayout(seg)
+        sgl.setContentsMargins(3, 3, 3, 3)
+        sgl.setSpacing(2)
         self.filters = QButtonGroup(self)
+        self.filters.setExclusive(True)
         for i, (lab, mode) in enumerate([(_("Toutes"), "all"), (_("Système"), "system"),
                                          (_("Utilisateur"), "user"), (_("Désactivées"), "disabled"),
                                          (_("Supprimées"), "deleted")]):
-            rb = QRadioButton(lab)
+            rb = QPushButton(lab)
+            rb.setObjectName("segBtn")
+            rb.setCheckable(True)
+            rb.setCursor(Qt.PointingHandCursor)
             rb.setProperty("mode", mode)
             if i == 0:
                 rb.setChecked(True)
             self.filters.addButton(rb, i)
-            fl.addWidget(rb)
+            sgl.addWidget(rb)
         self.filters.buttonClicked.connect(lambda b: self._set_mode(b.property("mode")))
-        top.addWidget(self.filter_box)
-        self._filters_wrapped = False
+        top.addWidget(seg, 0, Qt.AlignVCenter)
+        self.filter_box = seg
         left.addLayout(top)
-        left.addLayout(self._top2)
 
+        box = QWidget()
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(0)
         self.view = QTableView()
         self.view.setModel(self.proxy)
         self.view.setSortingEnabled(True)
         self.view.sortByColumn(COL_NAME, Qt.AscendingOrder)
         self.view.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.view.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.view.setMouseTracking(True)
         self.view.verticalHeader().setVisible(False)
-        self.view.verticalHeader().setDefaultSectionSize(40)
-        self.view.setIconSize(QSize(30, 30))
-        style.fit_rows(self.view, 10)
+        self.view.verticalHeader().setSectionResizeMode(QHeaderView.Fixed)
+        self.view.verticalHeader().setDefaultSectionSize(ROW_H)
+        self.view.setIconSize(QSize(34, 34))
         self.view.setShowGrid(False)
-        self.view.setAlternatingRowColors(True)
+        self.view.setAlternatingRowColors(False)
         self.view.setWordWrap(False)
-        self.view.setTextElideMode(Qt.ElideRight)
+        self.view.setFocusPolicy(Qt.NoFocus)
+        self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.view.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.view.setItemDelegateForColumn(COL_NAME, NameDelegate(self.view))
+        self.view.setItemDelegateForColumn(COL_VERSION, PillDelegate(self.view))
+        self.view.setItemDelegateForColumn(COL_MORE, MoreDelegate(self.view))
         h = self.view.horizontalHeader()
-        style.resizable_columns(h, "cols_apps", {COL_CHECK: 30, COL_NAME: 280, COL_PKG: 260,
-                                                  COL_VERSION: 110, COL_SIZE: 90}, fixed=(COL_CHECK,))
         h.setHighlightSections(False)
+        h.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        h.setMinimumSectionSize(30)
+        h.setStretchLastSection(False)
+        h.setSectionResizeMode(COL_CHECK, QHeaderView.Fixed)
+        h.resizeSection(COL_CHECK, 40)
+        # le bord entre Application et Version se tire à la souris ; Version prend le reste
+        h.setSectionResizeMode(COL_NAME, QHeaderView.Interactive)
+        h.resizeSection(COL_NAME, int(config.get("apps_name_width", 330)))
+        h.setSectionResizeMode(COL_VERSION, QHeaderView.Stretch)
+        h.sectionResized.connect(lambda i, _o, n: i == COL_NAME and config.__setitem__("apps_name_width", n))
+        h.setSectionResizeMode(COL_SIZE, QHeaderView.Fixed)
+        h.resizeSection(COL_SIZE, 92)
+        h.setSectionResizeMode(COL_MORE, QHeaderView.Fixed)
+        h.resizeSection(COL_MORE, 44)
         self.view.setContextMenuPolicy(Qt.CustomContextMenu)
         self.view.customContextMenuRequested.connect(self._context_menu)
         self.view.doubleClicked.connect(self._double_click)
+        self.view.clicked.connect(self._clicked)
         self.view.selectionModel().selectionChanged.connect(lambda *_: self._update_counts())
-        left.addWidget(self.view, 1)
+        bl.addWidget(self.view, 1)
         self.meta_bar = QProgressBar()
-        self.meta_bar.setMaximumHeight(4)
+        self.meta_bar.setFixedHeight(3)
         self.meta_bar.setTextVisible(False)
         self.meta_bar.hide()
-        left.addWidget(self.meta_bar)
+        bl.addWidget(self.meta_bar)
+        left.addWidget(box, 1)
         lay.addLayout(left, 1)
+        self._build_selbar(self.view)
 
-        # Panneau droit
+        # Colonne d'actions
         right = QVBoxLayout()
-        right.setContentsMargins(0, 6, 6, 6)
-        right.setSpacing(6)
-        grid = QGridLayout()
-        grid.setSpacing(0)
-        b_upd = QPushButton(_("Mettre à jour les données"))
-        b_upd.clicked.connect(self.ctl.refresh_packages)
-        b_lp = QPushButton(_("Charger un preset"))
-        b_lp.clicked.connect(self.load_preset)
-        b_sp = QPushButton(_("Enregistrer le preset"))
-        b_sp.clicked.connect(self.save_preset)
-        b_perm = QPushButton("Permissions")
-        b_perm.clicked.connect(self._permissions_selected)
-        b_up = QPushButton(_("Envoyer des fichiers"))
-        b_up.clicked.connect(self.push_files)
-        b_inst = QPushButton(_("Installer…"))
-        b_inst.clicked.connect(self.show_installer)
-        grid.addWidget(b_upd, 0, 0, 1, 2)
-        grid.addWidget(b_lp, 1, 0)
-        grid.addWidget(b_sp, 1, 1)
-        grid.addWidget(b_perm, 2, 0)
-        grid.addWidget(b_up, 2, 1)
-        grid.addWidget(b_inst, 3, 0, 1, 2)
-        for b in (b_upd, b_lp, b_sp, b_perm, b_up, b_inst):
-            b.setMinimumHeight(40)
-        right.addLayout(grid)
-        right.addSpacing(10)
-        ram = QHBoxLayout()
-        ram.addWidget(QLabel("RAM"))
-        ram.addStretch(1)
-        self.lbl_ram = QLabel(_("– / – Mo"))
-        ram.addWidget(self.lbl_ram)
-        right.addLayout(ram)
-        self.bar_ram = QProgressBar()
-        self.bar_ram.setTextVisible(False)
-        self.bar_ram.setMaximumHeight(10)
-        right.addWidget(self.bar_ram)
-        right.addSpacing(18)
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(12)
         b_wiz = QPushButton()
         b_wiz.setObjectName("debloat")
-        b_wiz.setMinimumHeight(72)
+        b_wiz.setMinimumHeight(76)
         b_wiz.setCursor(Qt.PointingHandCursor)
-        bl = QHBoxLayout(b_wiz)
-        bl.setContentsMargins(10, 6, 10, 6)
+        wl = QHBoxLayout(b_wiz)
+        wl.setContentsMargins(14, 10, 12, 10)
+        wl.setSpacing(12)
         ic = QLabel()
-        ic.setPixmap(style.icon("debloat", "#cfcfcf", 64).pixmap(QSize(36, 36)))
+        ic.setFixedSize(40, 40)
+        ic.setAlignment(Qt.AlignCenter)
+        ic.setStyleSheet("background: %s; border-radius: 10px;" % ("#1f3a2a" if style.is_dark() else "#d5f0de"))
+        ic.setPixmap(style.icon("trash", "#3ddc84" if style.is_dark() else "#15803d", 40).pixmap(QSize(20, 20)))
         ic.setAttribute(Qt.WA_TransparentForMouseEvents)
-        bl.addWidget(ic)
-        bl.addSpacing(6)
-        txt = QLabel(_("<span style='font-size:13pt; font-weight:700'>%s</span><br>"
-                     "<i style='font-size:9pt'>%s</i>")
-                     % (_("Debloat me =)"), _("Lister et supprimer les logiciels indésirables")))
-        txt.setAttribute(Qt.WA_TransparentForMouseEvents)
-        txt.setWordWrap(True)
-        txt.setStyleSheet("background: transparent;")
-        bl.addWidget(txt, 1)
+        self._wiz_icon = ic
+        wl.addWidget(ic)
+        tx = QVBoxLayout()
+        tx.setSpacing(2)
+        t1 = QLabel(_("Debloat me =)"))
+        t1.setStyleSheet("font-size: 11pt; font-weight: 700; background: transparent;")
+        t2 = QLabel(_("Lister et supprimer les logiciels indésirables"))
+        t2.setObjectName("greenSub")
+        t2.setWordWrap(True)
+        for t in (t1, t2):
+            t.setAttribute(Qt.WA_TransparentForMouseEvents)
+            tx.addWidget(t)
+        wl.addLayout(tx, 1)
         b_wiz.clicked.connect(self.open_wizard)
         right.addWidget(b_wiz)
+        b_inst = QPushButton(_("Installer des APK…"))
+        b_inst.setObjectName("dashed")
+        b_inst.setIcon(style.icon("download", style.colors()["text"]))
+        b_inst.setCursor(Qt.PointingHandCursor)
+        b_inst.clicked.connect(self.show_installer)
+        self._b_inst = b_inst
+        right.addWidget(b_inst)
+        tl = QFrame()
+        tl.setObjectName("toolList")
+        tll = QVBoxLayout(tl)
+        tll.setContentsMargins(6, 6, 6, 6)
+        tll.setSpacing(0)
+        self._tool_buttons = []
+        for label, icn, fn in ((_("Mettre à jour les données"), "refresh", self.ctl.refresh_packages),
+                               (_("Charger un preset"), "download", self.load_preset),
+                               (_("Enregistrer le preset"), "save", self.save_preset),
+                               ("Permissions", "shield", self._permissions_selected),
+                               (_("Envoyer des fichiers"), "upload", self.push_files)):
+            b = QPushButton(label)
+            b.setObjectName("toolItem")
+            b.setCursor(Qt.PointingHandCursor)
+            b.setIconSize(QSize(16, 16))
+            b.setProperty("svg", icn)
+            b.clicked.connect(fn)
+            cv = QLabel()
+            cv.setAttribute(Qt.WA_TransparentForMouseEvents)
+            hb = QHBoxLayout(b)
+            hb.setContentsMargins(0, 0, 8, 0)
+            hb.addStretch(1)
+            hb.addWidget(cv)
+            b.setProperty("chev", True)
+            b._chev = cv
+            tll.addWidget(b)
+            self._tool_buttons.append(b)
+        right.addWidget(tl)
         right.addStretch(1)
-        self.lbl_sel = QLabel(_("Sélection : 0"))
-        self.lbl_sel.setStyleSheet("border: 1px solid %s; padding: 4px;" % style.colors()["border"])
-        right.addWidget(self.lbl_sel)
-        self.cb_wipe = QCheckBox(_("Effacer aussi les données de l'appli"))
+        self.cb_wipe = QCheckBox(_("Effacer aussi les données"))
+        self.cb_wipe.setToolTip(_("Avec Désactiver ou Désinstaller : efface aussi les données de l'appli"))
         right.addWidget(self.cb_wipe)
-        act = QHBoxLayout()
-        self.cmb_action = QComboBox()
-        self.cmb_action.addItems(COMBO_ACTIONS)
-        self.cmb_action.currentTextChanged.connect(
-            lambda t: self.cb_wipe.setVisible(t in WIPE_CAPABLE))
-        self.cmb_action.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        act.addWidget(self.cmb_action, 1)
-        b_apply = QPushButton(_("Appliquer"))
-        b_apply.setMinimumHeight(40)
-        b_apply.setMinimumWidth(90)
-        b_apply.clicked.connect(self.apply_action)
-        act.addWidget(b_apply)
-        right.addLayout(act)
         w = QWidget()
         w.setLayout(right)
-        w.setFixedWidth(290)
+        w.setFixedWidth(268)
         lay.addWidget(w)
+        self.restyle()
+
+    def restyle(self):
+        """Couleurs des icônes selon le thème (appelé aussi au changement de thème)."""
+        c = style.colors()
+        for b in getattr(self, "_tool_buttons", []):
+            b.setIcon(style.icon(b.property("svg"), c["muted"]))
+            b._chev.setPixmap(style.icon("chevron", c["border2"] if style.is_dark() else c["muted"], 28).pixmap(QSize(14, 14)))
+        if hasattr(self, "_b_inst"):
+            self._b_inst.setIcon(style.icon("download", c["text"]))
+            self._wiz_icon.setStyleSheet("background: %s; border-radius: 10px;" % ("#1f3a2a" if style.is_dark() else "#d5f0de"))
+            self._wiz_icon.setPixmap(style.icon("trash", "#3ddc84" if style.is_dark() else "#15803d", 40).pixmap(QSize(20, 20)))
+            self._sel_close.setIcon(style.icon("close", c["muted"]))
+        self.view.viewport().update()
+
+    # -- barre d'actions de la sélection (flottante, en bas du tableau) ------
+    def _build_selbar(self, view):
+        bar = QFrame(view)
+        bar.setObjectName("selBar")
+        from PySide6.QtWidgets import QGraphicsDropShadowEffect
+        sh = QGraphicsDropShadowEffect(bar)
+        sh.setBlurRadius(30)
+        sh.setOffset(0, 10)
+        sh.setColor(QColor(0, 0, 0, 140))
+        bar.setGraphicsEffect(sh)
+        hl = QHBoxLayout(bar)
+        hl.setContentsMargins(16, 6, 6, 6)
+        hl.setSpacing(6)
+        self.lbl_sel = QLabel()
+        hl.addWidget(self.lbl_sel)
+        sep = QFrame()
+        sep.setObjectName("selSep")
+        sep.setFixedSize(1, 22)
+        hl.addSpacing(6)
+        hl.addWidget(sep)
+        hl.addSpacing(6)
+
+        def act(name):
+            return next((f, c) for n, f, c in ACTIONS if n == name)
+
+        def run(name, wipe_ok=False):
+            pkgs = self.target_packages()
+            if not pkgs:
+                return
+            fn, confirm = act(name)
+            if fn is None:
+                self.backup(pkgs)
+            else:
+                self.run_action(fn, pkgs, name, confirm, wipe=wipe_ok and self.cb_wipe.isChecked())
+        for name, wipe in ((_("Désactiver"), True), (BACKUP, False), (_("Effacer les données"), False)):
+            b = QPushButton(_("Extraire l'APK") if name == BACKUP else name)
+            b.setCursor(Qt.PointingHandCursor)
+            if name == BACKUP:
+                b.setToolTip(BACKUP)
+            b.clicked.connect(lambda _x=False, n=name, w=wipe: run(n, w))
+            hl.addWidget(b)
+        more = QPushButton(_("Plus") + "  ▾")
+        more.setCursor(Qt.PointingHandCursor)
+        mm = QMenu(more)
+        for name in (_("Activer"), _("Restaurer (réinstaller)"), _("Forcer l'arrêt"), _("Effacer le cache")):
+            mm.addAction(name, lambda n=name: run(n))
+        mm.addSeparator()
+        mm.addAction(_("Enregistrer le preset"), self.save_preset)
+        mm.addAction(_("Copier les noms des paquets"), lambda: QGuiApplication.clipboard().setText(
+            "\n".join(p.name for p in self.target_packages())))
+        more.setMenu(mm)
+        hl.addWidget(more)
+        bu = QPushButton(_("Désinstaller"))
+        bu.setObjectName("danger")
+        bu.setCursor(Qt.PointingHandCursor)
+        bu.clicked.connect(lambda: run(_("Désinstaller"), True))
+        hl.addWidget(bu)
+        cl = QToolButton()
+        cl.setToolTip(_("Tout décocher"))
+        cl.setIconSize(QSize(14, 14))
+        cl.setFixedSize(32, 32)
+        cl.clicked.connect(self.clear_checks)
+        self._sel_close = cl
+        hl.addWidget(cl)
+        bar.hide()
+        self.sel_bar = bar
+        view.installEventFilter(self)
+
+    def eventFilter(self, obj, ev):  # noqa: N802
+        if obj is self.view and ev.type() == QEvent.Resize:
+            self._place_selbar()
+        return False
+
+    def _place_selbar(self):
+        b = self.sel_bar
+        b.adjustSize()
+        v = self.view
+        b.move(max(8, (v.width() - b.width()) // 2), v.height() - b.height() - 16)
+
+    def _clicked(self, idx):
+        if idx.column() == COL_MORE:
+            r = self.view.visualRect(idx)
+            self._context_menu(QPoint(r.center().x(), r.center().y()), from_button=True)
 
     # -- événements --------------------------------------------------------
     def show_installer(self):
         self.installer.refresh()
-        self.stack.setCurrentWidget(self.installer)
+        self.stack.setCurrentWidget(self._inst_box)
 
     def show_apps(self):
         self.stack.setCurrentIndex(0)
 
     def installer_visible(self):
-        return self.stack.currentWidget() is self.installer
+        return self.stack.currentWidget() is self._inst_box
 
     def _on_device(self, dev):
         serial = dev.serial if dev else None
         if serial != getattr(self, "_serial", None):
             self._serial = serial
             self.model.checked.clear()
-            self.cmb_action.setCurrentText(_("Désactiver"))
             self.cb_wipe.setChecked(False)
         if dev is None or dev.state != "device":
             self.model.set_packages([])
-            self.lbl_total.setText("0")
-            self.lbl_ram.setText(_("– / – Mo"))
-            self.bar_ram.setValue(0)
+            self._update_counts()
 
     def _on_packages(self, pkgs):
         sort_col = self.view.horizontalHeader().sortIndicatorSection()
@@ -454,11 +663,6 @@ class AppsTab(QWidget):
         self.model.set_packages(pkgs)
         self.proxy.sort(sort_col, order)
         self._update_counts()
-
-    def _on_ram(self, used, total):
-        self.lbl_ram.setText(_("%d / %d Mo") % (used, total))
-        self.bar_ram.setMaximum(max(total, 1))
-        self.bar_ram.setValue(used)
 
     def meta_progress(self, n, total):
         if n >= total:
@@ -491,9 +695,20 @@ class AppsTab(QWidget):
         self._update_counts()
 
     def _update_counts(self):
-        self.lbl_total.setText(str(self.proxy.rowCount()))
+        shown, total = self.proxy.rowCount(), len(self.model.pkgs)
+        if not total:
+            self.lbl_total.setText(_("Aucune application") if self.ctl.ready else _("Aucun appareil connecté"))
+        elif shown == total:
+            self.lbl_total.setText(_("%d paquets") % total)
+        else:
+            self.lbl_total.setText(_("%d affichés sur %d paquets") % (shown, total))
+        self.main.set_app_count(total)
         n = len(self.model.checked)
-        self.lbl_sel.setText(_("Sélection : %d") % n)
+        self.lbl_sel.setText(_("%d sélectionnée") % n if n == 1 else _("%d sélectionnées") % n)
+        self.sel_bar.setVisible(n > 0)
+        if n:
+            self._place_selbar()
+            self.sel_bar.raise_()
         vis = [self.proxy.mapToSource(self.proxy.index(r, 0)).row() for r in range(self.proxy.rowCount())]
         allv = bool(vis) and all(self.model.pkgs[r].name in self.model.checked for r in vis)
         self.cb_all.setChecked(allv)
@@ -525,7 +740,7 @@ class AppsTab(QWidget):
         if p:
             AppInfoDialog(self.ctl, p, self).exec()
 
-    def _context_menu(self, pos):
+    def _context_menu(self, pos, from_button=False):
         idx = self.view.indexAt(pos)
         p = self._pkg_at(idx)
         if not p:
@@ -559,8 +774,8 @@ class AppsTab(QWidget):
         m.exec(self.view.viewport().mapToGlobal(pos))
 
     # -- actions -----------------------------------------------------------
-    def apply_action(self):
-        name = self.cmb_action.currentText()
+    def apply_action(self, name=None):
+        name = name or _("Désactiver")
         pkgs = self.target_packages()
         if not pkgs:
             self.main.toast(_("Aucune application cochée."))
@@ -769,6 +984,5 @@ class AppsTab(QWidget):
             self.model.set_checked(names, True)
             self._update_counts()
             self.view.sortByColumn(COL_CHECK, Qt.AscendingOrder)
-            self.cmb_action.setCurrentText(_("Désactiver"))
             self.main.toast(_("%d application(s) cochée(s) (niveau %s). Vérifie la liste puis clique "
-                            "sur Appliquer pour les désactiver.") % (len(names), debloat.LEVELS[level][0]))
+                            "sur Désactiver dans la barre du bas.") % (len(names), debloat.LEVELS[level][0]))
