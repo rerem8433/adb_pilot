@@ -11,7 +11,8 @@ Développé par **ParadoxXx Squad** — [github.com/rerem8433/adb_pilot](https:/
 > Interface disponible en **français** et en **anglais** (Paramètres → Interface → Langue).
 
 <p align="center">
-  <img src="screenshots/Applications.png" alt="ADB Pilot — liste des applications" width="900"><br>
+  <img src="screenshots/Applications_dark.png" alt="ADB Pilot — liste des applications" width="900"><br>
+  <img src="screenshots/Applications_light.png" alt="ADB Pilot — liste des applications" width="900"><br>
   <em>Onglet Applications : noms réels, icônes et versions, actions groupées et assistant debloat</em>
 </p>
 
@@ -21,7 +22,7 @@ Développé par **ParadoxXx Squad** — [github.com/rerem8433/adb_pilot](https:/
 
 J'utilisais depuis longtemps **[ADB AppControl](https://adbappcontrol.com)** (de *Cyber.Cat*) sous Windows pour gérer mes box Android TV. En passant sous Linux, la seule option était de le faire tourner via Wine, avec des résultats aléatoires.
 
-ADB Pilot est donc une **réécriture complète pour Linux**, qui reprend l'ergonomie d'ADB AppControl. Aucun code, logo ou ressource d'ADB AppControl n'a été réutilisé : l'application est écrite de zéro en Python + Qt 6. Elle a été conçue avec l'aide de **Claude**, l'assistant IA d'Anthropic, puis testée et ajustée sur mon propre parc de box.
+ADB Pilot est donc une **réécriture complète pour Linux**, qui reprend l'ergonomie d'ADB AppControl. Aucun code, logo ou ressource d'ADB AppControl n'a été réutilisé : l'application est écrite de zéro en Python + Qt 6. Elle a été conçue avec l'aide de **Claude**, l'assistant IA d'Anthropic, puis testée et ajustée sur mon propre parc de box. Depuis, l'application a été portée vers Windows (x86_64) puis vers MacOS (arm + x86_64) et pour Android (https://github.com/rerem8433/adb_pilot_android) optimisée sur tablettes et téléphones avec grand écran
 
 > ADB Pilot est un projet indépendant, **sans lien** avec ADB AppControl ni avec son auteur.
 
@@ -54,6 +55,10 @@ ADB Pilot est donc une **réécriture complète pour Linux**, qui reprend l'ergo
 **Console** : commandes `adb` / `fastboot`, shell interactif, logcat, commandes rapides. Taper `shell` ouvre un terminal.
 
 ## Captures d'écran
+
+**Store** : installation en un clic d'applications utiles (SmartTube, VLC, Projectivy Launcher…)
+
+![Onglet Store](screenshots/Store.png)
 
 **Outils** : infos de l'appareil (processeur, RAM, stockage, vraie version d'Android) et scrcpy lancé à côté.
 
@@ -286,7 +291,7 @@ Developed by **ParadoxXx Squad** — [github.com/rerem8433/adb_pilot](https://gi
 
 For a long time I used **[ADB AppControl](https://adbappcontrol.com)** (by *Cyber.Cat*) on Windows to manage my Android TV boxes. After moving to Linux, the only option left was running it through Wine, with hit-and-miss results.
 
-ADB Pilot is a **complete rewrite for Linux** that follows the workflow of ADB AppControl. No code, logo or asset from ADB AppControl was reused: the app is written from scratch in Python + Qt 6. It was designed with the help of **Claude**, Anthropic's AI assistant, then tested and refined on my own fleet of boxes.
+ADB Pilot is a **complete rewrite for Linux** that follows the workflow of ADB AppControl. No code, logo or asset from ADB AppControl was reused: the app is written from scratch in Python + Qt 6. It was designed with the help of **Claude**, Anthropic's AI assistant, then tested and refined on my own fleet of boxes. Since, project have been ported to Windows (x86_64) then MacOS (arm + x86_64) and recently to Android (https://github.com/rerem8433/adb_pilot_android).
 
 > ADB Pilot is an independent project, **not affiliated** with ADB AppControl or its author.
 
