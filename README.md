@@ -11,8 +11,16 @@ Développé par **ParadoxXx Squad** — [github.com/rerem8433/adb_pilot](https:/
 > Interface disponible en **français** et en **anglais** (Paramètres → Interface → Langue).
 
 <p align="center">
-  <img src="screenshots/Applications_dark.png" alt="ADB Pilot — liste des applications" width="900"><br>
-  <img src="screenshots/Applications_light.png" alt="ADB Pilot — liste des applications" width="900"><br>
+  <img src="screenshots/Applications_dark.png" alt="ADB Pilot — liste des applications, thème sombre" width="900"><br>
+  <em>Thème sombre</em>
+</p>
+
+<p align="center">
+  <img src="screenshots/Applications_light.png" alt="ADB Pilot — liste des applications, thème clair" width="900"><br>
+  <em>Thème clair</em>
+</p>
+
+<p align="center">
   <em>Onglet Applications : noms réels, icônes et versions, actions groupées et assistant debloat</em>
 </p>
 
