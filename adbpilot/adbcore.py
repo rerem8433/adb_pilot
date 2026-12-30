@@ -5,6 +5,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -152,6 +153,19 @@ def stop_server():
             subprocess.run([exe] + args, capture_output=True, timeout=5, **no_window())
         except (OSError, subprocess.TimeoutExpired):
             pass
+    # Vérifie que le serveur s'est bien arrêté (sinon il garderait les connexions réseau)
+    import socket
+    for _i in range(10):
+        try:
+            with socket.create_connection(("127.0.0.1", 5037), timeout=0.3):
+                pass
+        except OSError:
+            return
+        time.sleep(0.3)
+    try:
+        subprocess.run([exe, "kill-server"], capture_output=True, timeout=5, **no_window())
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 # ---------------------------------------------------------------------------

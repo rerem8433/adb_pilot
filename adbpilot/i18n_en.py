@@ -581,4 +581,9 @@ EN = {
     "Connecter": "Connect",
     "Passer au thème clair": "Switch to light theme",
     "Passer au thème sombre": "Switch to dark theme",
+    "[Erreur] : catalogue du Store non mis à jour (%s), copie locale utilisée.": "[Erreur] : Store catalog not updated (%s), using the local copy.",
+    "[Succès] : catalogue du Store mis à jour depuis GitHub (%d applications).": "[Succès] : Store catalog updated from GitHub (%d apps).",
+    "Catalogue du Store déjà à jour (%d applications).": "Store catalog already up to date (%d apps).",
+    "Appareil réseau resté connecté d'une session précédente, déconnecté : %s (option « Se reconnecter à la dernière IP au démarrage » décochée).":
+        "Network device left connected from a previous session, disconnected: %s (\"Reconnect to the last IP at startup\" is off).",
 }

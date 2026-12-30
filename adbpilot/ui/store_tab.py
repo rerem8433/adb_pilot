@@ -4,7 +4,7 @@ from __future__ import annotations
 import html
 import threading
 
-from PySide6.QtCore import QRectF, Qt, QUrl, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QMessageBox, QProgressBar, QPushButton, QScrollArea, QVBoxLayout,
@@ -158,7 +158,8 @@ class StoreTab(QWidget):
         self.load()
         main.tabs.currentChanged.connect(self._tab_changed)
         # Le catalogue est maintenu sur GitHub : synchronisation silencieuse au démarrage
-        threading.Thread(target=self._sync, daemon=True).start()
+        # (lancée une fois la fenêtre construite, pour que la Console reçoive le résultat)
+        QTimer.singleShot(0, lambda: threading.Thread(target=self._sync, daemon=True).start())
 
     # -- construction ------------------------------------------------------
     def _build(self):
@@ -218,12 +219,19 @@ class StoreTab(QWidget):
             self.start_meta()
 
     def _sync(self):
+        """Synchronise le catalogue publié sur GitHub et note le résultat dans la Console."""
         try:
             changed = store.sync_catalog()
-        except Exception:  # noqa: BLE001 - hors ligne ou catalogue absent : on garde la copie locale
+        except Exception as e:  # noqa: BLE001 - hors ligne ou catalogue absent : on garde la copie locale
+            self.ctl.log.emit(_("[Erreur] : catalogue du Store non mis à jour (%s), copie locale utilisée.")
+                              % html.escape(str(e) or e.__class__.__name__), "err")
             return
+        n = len(store.load_catalog().get("apps", []))
         if changed:
+            self.ctl.log.emit(_("[Succès] : catalogue du Store mis à jour depuis GitHub (%d applications).") % n, "ok")
             self._sig.emit(lambda _v: self.load(), None)
+        else:
+            self.ctl.log.emit(_("Catalogue du Store déjà à jour (%d applications).") % n, "info")
 
     def _chip(self, b):
         self.category = b.property("cat")

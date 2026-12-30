@@ -95,6 +95,25 @@ class Controller(QObject):
     def _after_server(self, r):
         if config.get("auto_reconnect") and config.get("last_ip"):
             self.connect_ip(config["last_ip"], quiet=True)
+            self.poll_devices()
+        else:
+            # Option décochée : un appareil réseau revenu tout seul (serveur adb resté actif,
+            # reconnexion automatique d'adb…) est déconnecté avant d'être pris en compte.
+            self.submit(self._drop_leftover_network, done=self._after_drop)
+
+    @staticmethod
+    def _drop_leftover_network():
+        dropped = []
+        for d in adbcore.list_devices():
+            if d.is_network:
+                adbcore.adb.run(["disconnect", d.serial], serial=False, timeout=10)
+                dropped.append(d.serial)
+        return dropped
+
+    def _after_drop(self, dropped):
+        for serial in dropped if isinstance(dropped, list) else []:
+            self.log.emit(_("Appareil réseau resté connecté d'une session précédente, déconnecté : %s "
+                            "(option « Se reconnecter à la dernière IP au démarrage » décochée).") % serial, "info")
         self.poll_devices()
 
     def poll_devices(self):
