@@ -32,6 +32,7 @@ class Controller(QObject):
 
     def __init__(self):
         super().__init__()
+        self._user_logged: dict = {}
         self.pool = ThreadPoolExecutor(max_workers=4)
         self.meta_pool = ThreadPoolExecutor(max_workers=3)
         self._call.connect(lambda cb, res: cb(res))
@@ -286,6 +287,12 @@ class Controller(QObject):
             self.packages_ready.emit(pkgs)
             self.status.emit(_("%d applications") % len(pkgs))
             self.log.emit(_("[Succès] : Données des applications mises à jour."), "ok")
+            uid = adbcore._USER.get(serial, 0)
+            if uid and self._user_logged.get(serial) != uid:
+                self._user_logged[serial] = uid
+                self.submit(adbcore.user_name, uid, done=lambda n, uid=uid: self.log.emit(
+                    _("Utilisateur Android actif : %d%s — les actions sur les applis visent ce profil.")
+                    % (uid, " (%s)" % n if isinstance(n, str) and n else ""), "info"))
             if config.get("load_meta", True):
                 self.start_meta()
         self.submit(adbcore.list_packages, done=done)

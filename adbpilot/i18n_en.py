@@ -586,4 +586,11 @@ EN = {
     "Catalogue du Store déjà à jour (%d applications).": "Store catalog already up to date (%d apps).",
     "Appareil réseau resté connecté d'une session précédente, déconnecté : %s (option « Se reconnecter à la dernière IP au démarrage » décochée).":
         "Network device left connected from a previous session, disconnected: %s (\"Reconnect to the last IP at startup\" is off).",
+    "Android refuse cette action au shell adb pour ce profil : adb est passé en mode root (adb root) pour la réaliser.":
+        "Android refuses this action to the adb shell for this profile: adb switched to root mode (adb root) to perform it.",
+    "Android refuse cette action au shell adb pour ce profil et adb ne peut pas passer en root sur cette ROM : désactive l'appli à la place.":
+        "Android refuses this action to the adb shell for this profile and adb cannot run as root on this ROM: disable the app instead.",
+    "[Erreur] : %s — %d/%d": "[Error]: %s — %d/%d",
+    "Utilisateur Android actif : %d%s — les actions sur les applis visent ce profil.":
+        "Active Android user: %d%s — app actions target this profile.",
 }

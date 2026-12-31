@@ -832,6 +832,13 @@ class AppsTab(QWidget):
                     self.ctl.log.emit(_("[Succès] : caches vidés") if rt.ok else "[Erreur] : " + html.escape(rt.text),
                                       "ok" if rt.ok else "err")
                     return len(pkgs) if rt.ok else 0
+                if getattr(r, "note", "") == "root":
+                    self.ctl.log.emit(_("Android refuse cette action au shell adb pour ce profil : "
+                                        "adb est passé en mode root (adb root) pour la réaliser."), "info")
+                elif getattr(r, "note", "") == "noroot":
+                    self.ctl.log.emit(_("Android refuse cette action au shell adb pour ce profil et adb ne "
+                                        "peut pas passer en root sur cette ROM : désactive l'appli à la place."),
+                                      "info")
                 if good(r):
                     ok += 1
                     if r.text:
@@ -851,8 +858,10 @@ class AppsTab(QWidget):
                 return
             self.main.toast(_("%s : %d/%d réussie(s)") % (name, ok, len(pkgs)), 4000)
             self.clear_checks()
-            self.ctl.log.emit(_("[Succès] : %s — %d/%d") % (name, ok, len(pkgs)),
-                              "ok" if ok == len(pkgs) else "err")
+            if ok == len(pkgs):
+                self.ctl.log.emit(_("[Succès] : %s — %d/%d") % (name, ok, len(pkgs)), "ok")
+            else:
+                self.ctl.log.emit(_("[Erreur] : %s — %d/%d") % (name, ok, len(pkgs)), "err")
             if fn not in (adbcore.act_launch, adbcore.act_force_stop, adbcore.act_clear_cache):
                 self.ctl.refresh_packages()
                 self.ctl.refresh_ram()

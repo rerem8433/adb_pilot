@@ -79,6 +79,7 @@ class Result:
     rc: int
     out: str
     err: str
+    note: str = ""  # info pour l'interface (ex. « root » : réussi après adb root)
 
     @property
     def ok(self):
@@ -553,11 +554,11 @@ class Package:
 
 
 LIST_SCRIPT = (
-    "echo @@ALL; pm list packages -f -u 2>/dev/null; "
-    "echo @@INST; pm list packages 2>/dev/null; "
-    "echo @@SYS; pm list packages -s -u 2>/dev/null; "
-    "echo @@DIS; pm list packages -d 2>/dev/null; "
-    "echo @@SIZE; pm list packages -f -u 2>/dev/null | while read -r l; do "
+    "echo @@ALL; pm list packages -f -u {U} 2>/dev/null; "
+    "echo @@INST; pm list packages {U} 2>/dev/null; "
+    "echo @@SYS; pm list packages -s -u {U} 2>/dev/null; "
+    "echo @@DIS; pm list packages -d {U} 2>/dev/null; "
+    "echo @@SIZE; pm list packages -f -u {U} 2>/dev/null | while read -r l; do "
     "p=${l#package:}; p=${p%=*}; "
     "case $p in /data/app/*) f=\"${p%/*}\"/*.apk;; *) f=$p;; esac; "
     "s=0; for z in $(stat -c %s $f 2>/dev/null); do s=$((s+z)); done; "
@@ -611,7 +612,8 @@ def parse_diskstats(lines) -> dict[str, int]:
 
 
 def list_packages() -> list[Package]:
-    r = adb.shell(LIST_SCRIPT, timeout=120)
+    refresh_user()  # l'utilisateur actif peut changer entre deux lectures
+    r = adb.shell(LIST_SCRIPT.replace("{U}", U()), timeout=120)
     sections: dict[str, list[str]] = {}
     cur = None
     for line in r.out.splitlines():
@@ -659,7 +661,7 @@ def list_packages() -> list[Package]:
 
 
 def package_paths(name) -> list[str]:
-    r = adb.shell("pm path " + q(name), timeout=20)
+    r = adb.shell("pm path %s %s" % (U(), q(name)), timeout=20)
     return [ln[8:].strip() for ln in r.out.splitlines() if ln.startswith("package:")]
 
 
@@ -676,8 +678,13 @@ def parse_permissions(dump: str, name: str):
     granted: dict[str, bool] = {}
     runtime = set()
     mode = None
+    me = current_user()
+    who = None
     for line in sect.splitlines():
         s = line.strip()
+        mu = re.match(r"^User (\d+):", s)
+        if mu:
+            who = int(mu.group(1))
         if s.startswith("Package [") and not s.startswith("Package [%s]" % name) and requested:
             break
         if s == "requested permissions:":
@@ -700,6 +707,8 @@ def parse_permissions(dump: str, name: str):
         elif mode in ("inst", "rt"):
             mm = re.match(r"^([\w.]+): granted=(true|false)", s)
             if mm:
+                if mode == "rt" and who is not None and who != me:
+                    continue  # permission d'un autre profil
                 granted[mm.group(1)] = mm.group(2) == "true"
                 if mode == "rt":
                     runtime.add(mm.group(1))
@@ -775,22 +784,87 @@ class AdbRangeReader(RangeReader):
 
 
 # ---------------------------------------------------------------------------
+# Utilisateur Android actif
+# ---------------------------------------------------------------------------
+# Sur certaines ROM récentes (mode « utilisateur système sans interface », ex. CapivaOS), l'utilisateur 0
+# tourne en arrière-plan et la personne utilise l'utilisateur 10 : « --user 0 » vise alors le mauvais profil.
+
+_USER: dict[str, int] = {}
+
+
+def refresh_user() -> int:
+    r = adb.shell("am get-current-user 2>/dev/null", timeout=15)
+    m = re.search(r"^\s*(\d+)\s*$", r.out, re.M)
+    uid = int(m.group(1)) if (r.ok and m) else 0
+    _USER[adb.serial or ""] = uid
+    return uid
+
+
+def current_user() -> int:
+    k = adb.serial or ""
+    return _USER[k] if k in _USER else refresh_user()
+
+
+def user_name(uid: int) -> str:
+    r = adb.shell("pm list users 2>/dev/null", timeout=15)
+    m = re.search(r"UserInfo\{%d:([^:}]*)" % uid, r.out)
+    return m.group(1).strip() if m else ""
+
+
+def U() -> str:
+    return "--user %d" % current_user()
+
+
+def _is_root_shell() -> bool:
+    return adb.shell("id -u", timeout=10).out.strip() == "0"
+
+
+def try_adb_root() -> bool:
+    """Bascule adbd en root (ROM userdebug/LineageOS). Le redémarrage d'adbd coupe une connexion
+    réseau : on la rétablit. Renvoie True si le shell est root ensuite."""
+    if _is_root_shell():
+        return True
+    serial = adb.serial or ""
+    r = adb.run(["root"], timeout=20)
+    if not r.ok or "cannot run as root" in r.text or "production" in r.text:
+        return False
+    time.sleep(2)
+    if ":" in serial:
+        for _i in range(5):
+            adb.run(["connect", serial], serial=False, timeout=15)
+            if _is_root_shell():
+                return True
+            time.sleep(2)
+    adb.run(["wait-for-device"], timeout=20)
+    return _is_root_shell()
+
+
+# ---------------------------------------------------------------------------
 # Actions sur les paquets
 # ---------------------------------------------------------------------------
 
 def act_disable(p: Package):
-    return adb.shell("pm disable-user --user 0 " + q(p.name))
+    return adb.shell("pm disable-user %s %s" % (U(), q(p.name)))
 
 
 def act_enable(p: Package):
-    return adb.shell("pm enable " + q(p.name))
+    return adb.shell("pm enable %s %s" % (U(), q(p.name)))
 
 
 def act_uninstall(p: Package):
     if p.system:
-        # Appli système : retirée pour l'utilisateur 0 seulement (restaurable), données gardées si demandé
+        # Appli système : retirée pour l'utilisateur actif seulement (restaurable), données gardées si demandé
         keep = config.get("uninstall_keep_data", True)
-        return adb.shell("pm uninstall %s--user 0 %s" % ("-k " if keep else "", q(p.name)))
+        cmd = "pm uninstall %s%s %s" % ("-k " if keep else "", U(), q(p.name))
+        r = adb.shell(cmd)
+        if "only root can delete system app" in r.text:
+            # Android récent : pour un utilisateur autre que 0, le shell adb n'a pas le droit → adb root
+            if try_adb_root():
+                r = adb.shell(cmd)
+                r.note = "root"
+            else:
+                r.note = "noroot"
+        return r
     # Appli utilisateur : désinstallation complète. Avec -k, Android garderait une trace du paquet
     # (et de sa signature) : une autre version signée différemment refuserait ensuite de s'installer.
     return adb.shell("pm uninstall " + q(p.name))
@@ -805,9 +879,9 @@ def uninstall_completely(name: str) -> Result:
 
 
 def act_restore(p: Package):
-    r = adb.shell("cmd package install-existing --user 0 " + q(p.name))
+    r = adb.shell("cmd package install-existing %s %s" % (U(), q(p.name)))
     if "inaccessible or not found" in r.out or not r.ok or "Unknown command" in r.out:
-        r = adb.shell("pm install-existing --user 0 " + q(p.name))
+        r = adb.shell("pm install-existing %s %s" % (U(), q(p.name)))
     return r
 
 
@@ -816,12 +890,12 @@ def act_force_stop(p: Package):
 
 
 def act_clear(p: Package):
-    return adb.shell("pm clear " + q(p.name))
+    return adb.shell("pm clear %s %s" % (U(), q(p.name)))
 
 
 def act_clear_cache(p: Package):
     """Android 14+ : pm clear --cache-only. Renvoie rc=2 si non supporté."""
-    r = adb.shell("pm clear --cache-only " + q(p.name))
+    r = adb.shell("pm clear --cache-only %s %s" % (U(), q(p.name)))
     low = r.text.lower()
     if r.ok and "success" in low:
         return r
@@ -897,7 +971,7 @@ def backup_apk(p: Package, device_label: str) -> tuple[bool, str]:
 
 
 def grant(pkg, perm, on=True):
-    return adb.shell("pm %s %s %s" % ("grant" if on else "revoke", q(pkg), q(perm)))
+    return adb.shell("pm %s %s %s %s" % ("grant" if on else "revoke", U(), q(pkg), q(perm)))
 
 
 # ---------------------------------------------------------------------------
